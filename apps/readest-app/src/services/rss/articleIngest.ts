@@ -76,7 +76,7 @@ export async function openFeedArticle(params: OpenFeedArticleParams): Promise<Bo
 export interface HandleOpenDeps {
   openArticle: typeof openFeedArticle;
   updateBooks: (books: Book[]) => Promise<void>;
-  markRead: () => void;
+  markRead: (bookHash?: string) => void;
   navigate: (hash: string) => void;
   onError: (message: string) => void;
 }
@@ -88,7 +88,7 @@ export async function handleOpenArticle(
   try {
     const book = await deps.openArticle(params);
     await deps.updateBooks([book]);
-    deps.markRead();
+    deps.markRead(book.hash);
     deps.navigate(book.hash);
   } catch (err) {
     deps.onError(err instanceof Error ? err.message : String(err));

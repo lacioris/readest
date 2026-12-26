@@ -95,8 +95,11 @@ export async function ensureFeedBookCover(
   }
 }
 
-export function createFeedBook(feedUrl: string, parsed: ParsedFeed): Book {
+export function createFeedBook(feedUrl: string, parsed: ParsedFeed, existing?: Book): Book {
   const now = Date.now();
+  const updatedAt = existing
+    ? Math.max(now, (existing.updatedAt ?? 0) + 1, (existing.deletedAt ?? 0) + 1)
+    : now;
   return {
     hash: feedBookHash(feedUrl),
     url: buildFeedBookUrl(feedUrl),
@@ -105,9 +108,20 @@ export function createFeedBook(feedUrl: string, parsed: ParsedFeed): Book {
     author: '',
     metadata: { title: parsed.title, author: '', language: '', feedUrl },
     createdAt: now,
-    updatedAt: now,
+    updatedAt,
     downloadedAt: now,
     uploadedAt: null,
     deletedAt: null,
+    // Re-subscribing after a delete/purge must outrank any stale reading status
+    // or custom cover clocks a cloud row still carries (#9348).
+    ...(existing?.deletedAt
+      ? {
+          progress: null,
+          readingStatus: undefined,
+          readingStatusUpdatedAt: Math.max(updatedAt, (existing.readingStatusUpdatedAt ?? 0) + 1),
+          coverHash: null,
+          coverUpdatedAt: Math.max(updatedAt, (existing.coverUpdatedAt ?? 0) + 1),
+        }
+      : {}),
   };
 }

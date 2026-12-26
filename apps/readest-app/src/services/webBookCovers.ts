@@ -10,6 +10,15 @@ import { getInitializedAppService } from './environment';
 type CoverBook = Pick<Book, 'hash' | 'coverHash' | 'coverImageUrl'>;
 const covers = new LRUCache<string, Promise<File | null>>(96);
 
+export function clearWebCoverCache(bookHash: string): void {
+  const prefix = `${bookHash}:`;
+  for (const [key] of covers.entries()) {
+    if (key.startsWith(prefix)) {
+      covers.delete(key);
+    }
+  }
+}
+
 // The short side of a comic's shelf cover: sharp in a wide tile on a dense
 // screen, and a webtoon strip still fills a cropped one.
 const THUMBNAIL_SIDE = 768;

@@ -9,6 +9,7 @@ import {
   WritingMode,
 } from '@/types/book';
 import { SUPPORTED_LANGS } from '@/services/constants';
+import { isFeedBook } from '@/services/rss/feedBookUrl';
 import { getLocale, getUserLang, makeSafeFilename } from './misc';
 import { getStorageType } from './storage';
 import { getDirFromLanguage } from './rtl';
@@ -476,7 +477,9 @@ export const markBookDeleted = (book: Book, deletedAt: number, purge: boolean) =
   // lowering it would hand the merge back to the cloud row (ties go to it).
   book.updatedAt = Math.max(deletedAt, (book.updatedAt ?? 0) + 1);
   // null (not undefined, which JSON drops) clears it in the cloud too (#6532).
-  if (purge) {
+  // Newsletters (RSS/Atom/Substack feeds) are not user-owned files, so deleting
+  // one always wipes its reading progress and Finished status (#9348).
+  if (purge || isFeedBook(book)) {
     book.progress = null;
     // The status merges on its own clock (#4634): without a newer stamp, a peer
     // or the cloud row hands it back.

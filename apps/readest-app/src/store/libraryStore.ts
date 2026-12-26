@@ -70,6 +70,27 @@ function buildHashIndex(books: Book[]): Map<string, number> {
   return index;
 }
 
+function pruneCoverThumbnails(
+  books: Book[],
+  visibleLibrary: Book[],
+  hashIndex: Map<string, number>,
+  current: Map<string, { coverHash: string | null; url: string }>,
+): Map<string, { coverHash: string | null; url: string }> {
+  if (!current.size) return current;
+  const coverThumbnails = new Map(current);
+  // A deleted copy can follow a live book with the same hash.
+  const source = hashIndex.size === books.length ? books : visibleLibrary;
+  const index = source === books ? hashIndex : buildHashIndex(source);
+  for (const [hash, thumbnail] of coverThumbnails) {
+    const idx = index.get(hash);
+    const book = idx === undefined ? undefined : source[idx];
+    if (!book || book.deletedAt || getCoverThumbnailHash(book) !== thumbnail.coverHash) {
+      coverThumbnails.delete(hash);
+    }
+  }
+  return coverThumbnails;
+}
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   library: [],
   libraryLoaded: false,
@@ -109,19 +130,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setLibrary: (books) => {
     const visibleLibrary = books.filter((book) => !book.deletedAt);
     const hashIndex = buildHashIndex(books);
-    const coverThumbnails = new Map(get().coverThumbnails);
-    if (coverThumbnails.size) {
-      // A deleted copy can follow a live book with the same hash.
-      const source = hashIndex.size === books.length ? books : visibleLibrary;
-      const index = source === books ? hashIndex : buildHashIndex(source);
-      for (const [hash, thumbnail] of coverThumbnails) {
-        const idx = index.get(hash);
-        const book = idx === undefined ? undefined : source[idx];
-        if (!book || book.deletedAt || getCoverThumbnailHash(book) !== thumbnail.coverHash) {
-          coverThumbnails.delete(hash);
-        }
-      }
-    }
+    const coverThumbnails = pruneCoverThumbnails(
+      books,
+      visibleLibrary,
+      hashIndex,
+      get().coverThumbnails,
+    );
     set({
       library: books,
       libraryLoaded: true,
@@ -183,10 +197,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       idx !== undefined
         ? [...library.slice(0, idx), book, ...library.slice(idx + 1)]
         : library.slice();
+    const newHashIndex = buildHashIndex(newLibrary);
+    const newVisibleLibrary = newLibrary.filter((b) => !b.deletedAt);
     set({
       library: newLibrary,
-      hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      hashIndex: newHashIndex,
+      visibleLibrary: newVisibleLibrary,
+      coverThumbnails: pruneCoverThumbnails(
+        newLibrary,
+        newVisibleLibrary,
+        newHashIndex,
+        get().coverThumbnails,
+      ),
     });
     await appService.saveLibraryBooks(newLibrary);
   },
@@ -215,10 +237,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }
 
     const newLibrary = Array.from(new Map([...library, ...books].map((b) => [b.hash, b])).values());
+    const newHashIndex = buildHashIndex(newLibrary);
+    const newVisibleLibrary = newLibrary.filter((b) => !b.deletedAt);
     set({
       library: newLibrary,
-      hashIndex: buildHashIndex(newLibrary),
-      visibleLibrary: newLibrary.filter((b) => !b.deletedAt),
+      hashIndex: newHashIndex,
+      visibleLibrary: newVisibleLibrary,
+      coverThumbnails: pruneCoverThumbnails(
+        newLibrary,
+        newVisibleLibrary,
+        newHashIndex,
+        get().coverThumbnails,
+      ),
     });
     refreshGroups();
 

@@ -16,6 +16,8 @@ export interface RssFeedItem {
   /** Hero image URL if present (enclosure / media:content / og image). */
   imageUrl?: string;
   read: boolean;
+  /** Hash of the library book created when this item was opened, if any. */
+  bookHash?: string;
 }
 
 export interface RssFeed {

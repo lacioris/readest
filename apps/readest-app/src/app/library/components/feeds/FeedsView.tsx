@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useFeedStore } from '@/store/feedStore';
 import { openFeedArticle, handleOpenArticle } from '@/services/rss/articleIngest';
+import { removeFeedAndPurgeBooks } from '@/services/rss/feedRemoval';
 import { navigateToReader } from '@/utils/nav';
 import { eventDispatcher } from '@/utils/event';
 import { formatDate } from '@/utils/book';
@@ -31,6 +32,7 @@ export function FeedsView({ onClose }: FeedsViewProps) {
   const [selectedFeed, setSelectedFeed] = useState<RssFeed | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const hydratedRef = useRef(false);
 
@@ -61,9 +63,15 @@ export function FeedsView({ onClose }: FeedsViewProps) {
     }
   };
 
-  const handleRemove = (id: string) => {
-    useFeedStore.getState().removeFeed(id);
-    if (selectedFeed?.id === id) setSelectedFeed(null);
+  const handleRemove = async (id: string) => {
+    if (removing === id) return;
+    setRemoving(id);
+    try {
+      await removeFeedAndPurgeBooks(id, { appService, isLoggedIn: !!user });
+      if (selectedFeed?.id === id) setSelectedFeed(null);
+    } finally {
+      setRemoving((current) => (current === id ? null : current));
+    }
   };
 
   const handleOpenItem = async (item: RssFeedItem, feed: RssFeed) => {
@@ -86,7 +94,8 @@ export function FeedsView({ onClose }: FeedsViewProps) {
       {
         openArticle: openFeedArticle,
         updateBooks: (books) => useLibraryStore.getState().updateBooks(envConfig, books),
-        markRead: () => useFeedStore.getState().markItemRead(feed.id, item.id),
+        markRead: (bookHash) =>
+          useFeedStore.getState().markItemRead(feed.id, item.id, true, bookHash),
         navigate: (hash) => navigateToReader(router, [hash]),
         onError: (message) =>
           eventDispatcher.dispatch('toast', { type: 'error', message, timeout: 3500 }),
@@ -231,7 +240,8 @@ export function FeedsView({ onClose }: FeedsViewProps) {
                               className='btn btn-ghost btn-xs text-error'
                               aria-label={_('Remove feed')}
                               title={_('Remove')}
-                              onClick={() => handleRemove(feed.id)}
+                              disabled={removing === feed.id}
+                              onClick={() => void handleRemove(feed.id)}
                             >
                               <MdDelete className='h-4 w-4' />
                             </button>

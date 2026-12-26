@@ -23,6 +23,8 @@ import { isBookFileContentSource, resolveBookContentSource } from './bookContent
 import { getAbsOfflineDir } from '@/utils/audiobook';
 import { isBookDataFileKey } from '@/utils/bookDataKey';
 import { getBookTranslationsDir } from '@/services/translators/bookSync';
+import { COVER_THUMBNAIL_CACHE_DIR } from './coverThumbnailService';
+import { clearWebCoverCache } from './webBookCovers';
 import { isFeedBook } from './rss/feedBookUrl';
 
 // A book's synced data (downloaded TTS packs) sits under its cloud folder by
@@ -82,9 +84,23 @@ export async function deleteBook(
       await fs.removeDir(`book-cache/${book.hash}`, 'Cache', true).catch(() => {});
     }
 
-    // The web shelf's scaled cover goes with the cover.
+    // The shelf's cached cover thumbnails go with the cover: web stores them in
+    // `cover-thumbnails/<hash>/` (plus its in-memory LRU), native in
+    // `cover-thumbnails/v3/<hash>-<key>.jpg`.
     if (deleteAction === 'both' || deleteAction === 'purge') {
+      clearWebCoverCache(book.hash);
       await fs.removeDir(`cover-thumbnails/${book.hash}`, 'Cache', true).catch(() => {});
+      if (await fs.exists(COVER_THUMBNAIL_CACHE_DIR, 'Cache').catch(() => false)) {
+        const prefix = `${book.hash}-`;
+        const thumbnails = await fs.readDir(COVER_THUMBNAIL_CACHE_DIR, 'Cache').catch(() => []);
+        for (const entry of thumbnails) {
+          if (entry.path.startsWith(prefix)) {
+            await fs
+              .removeFile(`${COVER_THUMBNAIL_CACHE_DIR}/${entry.path}`, 'Cache')
+              .catch(() => {});
+          }
+        }
+      }
     }
 
     // An offline Audiobookshelf download keeps its tracks beside the book

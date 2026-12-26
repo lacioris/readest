@@ -122,7 +122,10 @@ import { CatalogDialog } from './components/OPDSDialog';
 import { FeedsView } from './components/feeds/FeedsView';
 import AddFeedModal from './components/feeds/AddFeedModal';
 import { fetchAndParseFeed } from '@/services/rss/feedClient';
-import { createFeedBook, ensureFeedBookCover } from '@/services/rss/feedBook';
+import { createFeedBook, ensureFeedBookCover, feedBookHash } from '@/services/rss/feedBook';
+import { isFeedBook } from '@/services/rss/feedBookUrl';
+import { isFeedArticleBook } from '@/services/rss/feedRemoval';
+import { useFeedStore } from '@/store/feedStore';
 import { MigrateDataWindow } from './components/MigrateDataWindow';
 import { BackupWindow } from './components/BackupWindow';
 import { CacheManagerWindow } from './components/CacheManagerWindow';
@@ -727,7 +730,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
 
   const handleAddFeedSubmit = async (url: string) => {
     const parsed = await fetchAndParseFeed(url);
-    const book = createFeedBook(url, parsed);
+    const existing = useLibraryStore.getState().getBookByHash(feedBookHash(url));
+    if (existing?.deletedAt && appService) {
+      // Wipe any leftover local data from a prior non-purge delete before
+      // generating a fresh cover and shelving the re-subscribed feed (#9348).
+      await appService.deleteBook(existing, 'purge').catch(() => {});
+    }
+    const book = createFeedBook(url, parsed, existing);
     if (appService) {
       book.coverImageUrl = await ensureFeedBookCover(appService, book);
     }
@@ -1308,10 +1317,26 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
       };
 
       try {
+        if (
+          (deleteAction === 'both' || deleteAction === 'purge') &&
+          appService &&
+          !useFeedStore.getState().hydrated
+        ) {
+          const loadedFeeds = await appService.loadFeeds?.().catch(() => null);
+          if (loadedFeeds) useFeedStore.getState().hydrate(loadedFeeds);
+        }
+        // Newsletters (RSS/Atom/Substack feeds and their articles) are not
+        // user-owned files: deleting one must wipe its local reading data,
+        // status, and cover cache just like a purge (#9348).
+        const effectivePurge =
+          deleteAction === 'purge' ||
+          (deleteAction === 'both' &&
+            (isFeedBook(book) || isFeedArticleBook(book, useFeedStore.getState().feeds)));
+
         // Purge also erases the book's synced progress and notes, or the next
         // open pulls them straight back (#6532). It runs first: if the network
         // step fails, nothing irreversible has happened locally yet.
-        if (deleteAction === 'purge' && user) {
+        if (effectivePurge && user) {
           await purgeCloudBookData(book.hash);
         }
 
@@ -1319,12 +1344,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         // queued cloud delete) but hands 'purge' to deleteBook, which also wipes
         // the entire Books/<hash>/ folder (config/nav/cover) — issue #4615.
         if (deleteAction === 'local' || deleteAction === 'both' || deleteAction === 'purge') {
-          await appService?.deleteBook(book, deleteAction === 'purge' ? 'purge' : 'local');
+          await appService?.deleteBook(book, effectivePurge ? 'purge' : 'local');
           if (deleteAction === 'both' || deleteAction === 'purge') {
             // The tombstone also bumps `updatedAt`, so it outranks the row's
             // own older page-turn progress in the whole-row sync merge — see
             // markBookDeleted for what broke without that (#6663).
-            markBookDeleted(book, Date.now(), deleteAction === 'purge');
+            markBookDeleted(book, Date.now(), effectivePurge);
           } else {
             // "Remove from Device Only" must never leave stale authorization
             // from an older delete/re-import cycle on the live row.
@@ -1332,6 +1357,12 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }
           await updateBook(envConfig, book);
           clearBookData(book.hash);
+          if (
+            (deleteAction === 'both' || deleteAction === 'purge') &&
+            useFeedStore.getState().resetItemForBook(book)
+          ) {
+            appService?.saveFeeds?.(useFeedStore.getState().feeds).catch(() => {});
+          }
           if (syncBooks) pushLibrary();
         }
 
